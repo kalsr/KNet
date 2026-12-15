@@ -1,7 +1,3 @@
-
-
-
-
 # CyberContinuity 360 - Universal Cyber Resilience & Mission Recovery Platform
 # Developed by Randy Singh, Computer Scientist, Kalsnet (KNet) Consulting
 
@@ -24,7 +20,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-st.set_page_config(page_title="CyberContinuity 360", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="CyberContinuity 360", page_icon=None, layout="wide")
 
 # --------------------------------------------------------------------------
 # Identity
@@ -111,7 +107,7 @@ GENERIC_EVENTS = ["Impossible-travel login", "Admin login outside normal hours",
 
 PACKS = {
     "benefits": dict(
-        label="Social Security & Public Benefits", icon="🏛️",
+        label="Social Security & Public Benefits",
         news_q=["Social Security Administration cyberattack", "public benefits agency ransomware"],
         hub=("CISA Known Exploited Vulnerabilities catalog", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
         what=("Benefit agencies pay millions of people on fixed schedules through one chain of systems: recipient "
@@ -145,7 +141,7 @@ PACKS = {
                   ("Direct-deposit changes", "S3", "Freeze online changes; require in-person or mailed verification", 35, "Fraud Prevention Lead"),
                   ("Citizen self-service", "S6", "Phone line and public notices replace the online portal", 30, "Public Affairs Lead")]),
     "airlines": dict(
-        label="Airlines & Aviation", icon="✈️",
+        label="Airlines & Aviation",
         news_q=["airline cyberattack", "airport cyberattack systems outage"],
         hub=("Aviation ISAC (A-ISAC)", "https://www.a-isac.com/"),
         what=("Airlines depend on reservations, dispatch, crew scheduling and airport operational technology working "
@@ -177,7 +173,7 @@ PACKS = {
                   ("Airport operations (OT)", "S4", "Manual baggage and gate procedures; ground radio", 50, "Airport Duty Manager"),
                   ("Passenger & crew communications", "OOB", "Approved backup comms: radio, satellite phone, SMS broadcast", 80, "Crisis Communications Lead")]),
     "federal": dict(
-        label="Federal & State Departments", icon="🏢",
+        label="Federal & State Departments",
         news_q=["state government cyberattack", "federal agency cyberattack"],
         hub=("MS-ISAC (state & local government)", "https://www.cisecurity.org/ms-isac"),
         what=("Federal and state departments hold citizen records and deliver tax, licensing and benefit services, "
@@ -209,7 +205,7 @@ PACKS = {
                   ("Benefit eligibility", "S4", "Use last verified eligibility file; caseworker manual approval", 55, "Benefits Program Manager"),
                   ("Interagency data exchange", "S5", "Encrypted file transfer with call-back verification", 40, "Interagency Liaison")]),
     "immigration": dict(
-        label="Immigration & Border Services", icon="🛂",
+        label="Immigration & Border Services",
         news_q=["immigration agency cyberattack", "border systems cyberattack outage"],
         hub=("CISA Known Exploited Vulnerabilities catalog", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
         what=("Immigration and border services rely on passport, visa and case records plus biometric matching. "
@@ -241,7 +237,7 @@ PACKS = {
                   ("Case adjudication", "S5", "Work from locked case snapshots; queue decisions for reconciliation", 50, "Adjudication Chief"),
                   ("Applicant service", "S6", "Call centre and scheduled appointments", 35, "Customer Service Lead")]),
     "defense": dict(
-        label="DISA, DoD & Defense Organizations", icon="🎖️",
+        label="DISA, DoD & Defense Organizations",
         news_q=["Department of Defense cyberattack", "military network cyber intrusion"],
         hub=("DoD Cyber Crime Center (DC3)", "https://www.dc3.mil/"),
         what=("Defense organizations run mission applications on networks that adversaries actively target. The aim is "
@@ -274,7 +270,7 @@ PACKS = {
                   ("Intelligence access", "S4", "Air-gapped read-only mirror for priority users", 55, "Intelligence Lead"),
                   ("Personnel & clearances", "S5", "Offline roster with verified badge checks", 40, "Security Manager")]),
     "healthcare": dict(
-        label="Hospitals & Healthcare", icon="🏥",
+        label="Hospitals & Healthcare",
         news_q=["hospital ransomware attack", "health system cyberattack patient care"],
         hub=("Health-ISAC", "https://health-isac.org/"),
         what=("Hospitals must keep treating patients while systems are down. Ransomware can take electronic health "
@@ -306,7 +302,7 @@ PACKS = {
                   ("Imaging", "S4", "Local modality storage; radiologist reads at the workstation", 50, "Radiology Manager"),
                   ("Patient registration", "S5", "Paper registration with wristbands; reconcile identities after restore", 55, "Patient Access Manager")]),
     "banking": dict(
-        label="Banks & Financial Institutions", icon="🏦",
+        label="Banks & Financial Institutions",
         news_q=["bank cyberattack", "financial institution ransomware outage"],
         hub=("FS-ISAC", "https://www.fsisac.com/"),
         what=("Banks must keep payments, balances and settlement correct, not just online. An attack that corrupts "
@@ -338,7 +334,7 @@ PACKS = {
                   ("Digital banking", "S4", "Fallback to phone banking and branches", 40, "Digital Channels Head"),
                   ("Identity & KYC", "S6", "Enhanced manual verification with call-back", 50, "Compliance Officer")]),
     "utilities": dict(
-        label="Utilities & Critical Infrastructure", icon="⚡",
+        label="Utilities & Critical Infrastructure",
         news_q=["power utility cyberattack", "water utility cyberattack control system"],
         hub=("E-ISAC (Electricity ISAC)", "https://www.eisac.com/"),
         what=("Power and water utilities run physical processes through control systems. Safety comes first: the plant "
@@ -1351,7 +1347,7 @@ def kpi_row(kp, pill):
 # Pages
 # --------------------------------------------------------------------------
 def page_home(scenario, severity, seed, teams):
-    st.subheader("🏠 Platform Home")
+    st.subheader("Platform Home")
     st.markdown(f"**{APP_NAME}** has **one common cybersecurity engine** and **eight industry use-case packs**. "
                 "Pick a use case in the left sidebar. Every number on screen is generated from the synthetic data you can inspect, "
                 "and every use case can export a professional report in PDF, Word, Text and CSV.")
@@ -1372,7 +1368,7 @@ def page_home(scenario, severity, seed, teams):
         plan = compute_plan(inv, teams)
         deg = build_degraded(pack["degraded"], plan)
         p = pillars(plan, deg)
-        rows.append(dict(use_case=f"{pack['icon']} {pack['label']}", resilience_index=p["index"], detect=p["detect"],
+        rows.append(dict(use_case=pack['label'], resilience_index=p["index"], detect=p["detect"],
                          contain=p["contain"], cont=p["continue"], recover=p["recover"], impaired=int((plan.status != "Healthy").sum())))
     df = pd.DataFrame(rows)
     fig = px.bar(df, y="use_case", x="resilience_index", orientation="h", color="resilience_index",
@@ -1387,7 +1383,7 @@ def page_home(scenario, severity, seed, teams):
 
 
 def page_production():
-    st.subheader("🏭 Moving to Production")
+    st.subheader("Moving to Production")
     st.warning("This build is a demonstration. Treat it as a reference design and prototype, not as a certified or accredited product. "
                "Do not load classified, CUI, PHI, PII or payment data into any deployment that has not been through your own security and compliance review.")
     st.markdown("#### 1. Plug in real data")
@@ -1447,11 +1443,11 @@ def page_sector(key, pack, scenario, severity, seed, teams, n_events, uploads, m
     d = assemble(pack, scenario, severity, seed, teams, n_events, uploads)
     plan, ev, integ, rec, deg, pill, kp = d["plan"], d["events"], d["integrity"], d["recon"], d["degraded"], d["pill"], d["kp"]
     ctx = dict(pack=pack, data=d, scenario=scenario, severity=severity, seed=seed, teams=teams)
-    st.subheader(f"{pack['icon']} {pack['label']}")
+    st.subheader(pack['label'])
     st.caption(f"Data source: **{d['source']}** | Scenario: **{scenario}** | Severity: **{severity}/10** | Teams: **{teams}**")
     kpi_row(kp, pill)
-    tabs = st.tabs(["📘 Use Case Guide", "🗂️ Data", "🔎 Detect", "🧱 Contain", "⚙️ Continue",
-                    "♻️ Recover", "🧾 Reconcile", "📐 Formulas & Fields", "📤 Export"])
+    tabs = st.tabs(["Use Case Guide", "Data", "Detect", "Contain", "Continue",
+                    "Recover", "Reconcile", "Formulas & Fields", "Export"])
 
     with tabs[0]:
         st.markdown("### What is this use case?")
@@ -1596,14 +1592,14 @@ def page_sector(key, pack, scenario, severity, seed, teams, n_events, uploads, m
             base = f"CyberContinuity360_{key}_{stamp}"
             c = st.columns(4)
             with c[0]:
-                dl_button("⬇️ PDF", render_pdf(ctx), base + ".pdf", "application/pdf")
+                dl_button("PDF", render_pdf(ctx), base + ".pdf", "application/pdf")
             with c[1]:
-                dl_button("⬇️ Word (.docx)", render_docx(ctx), base + ".docx",
+                dl_button("Word (.docx)", render_docx(ctx), base + ".docx",
                           "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
             with c[2]:
-                dl_button("⬇️ Text (.txt)", render_txt(ctx), base + ".txt", "text/plain")
+                dl_button("Text (.txt)", render_txt(ctx), base + ".txt", "text/plain")
             with c[3]:
-                dl_button("⬇️ CSV", render_csv(ctx, which), f"{base}_{which.replace(' ', '_')}.csv", "text/csv")
+                dl_button("CSV", render_csv(ctx, which), f"{base}_{which.replace(' ', '_')}.csv", "text/csv")
         else:
             st.caption("Tick the box to generate the files (kept optional so the app stays fast).")
 
@@ -1612,9 +1608,9 @@ def page_sector(key, pack, scenario, severity, seed, teams, n_events, uploads, m
 # Main
 # --------------------------------------------------------------------------
 def main():
-    pages = ["🏠 Platform Home"] + [f"{p['icon']} {p['label']}" for p in PACKS.values()] + ["🏭 Moving to Production"]
+    pages = ["Platform Home"] + [p['label'] for p in PACKS.values()] + ["Moving to Production"]
     with st.sidebar:
-        st.markdown(f"### 🛡️ {APP_NAME}")
+        st.markdown(f"### {APP_NAME}")
         choice = st.selectbox("Use case", pages, key="page")
         st.markdown("---")
         st.markdown("**Incident simulator**")
@@ -1650,9 +1646,9 @@ def main():
         st.caption("Product name is a proposed identity, not a verified trademark or domain claim.")
 
     render_header()
-    if choice.startswith("🏠"):
+    if choice == "Platform Home":
         page_home(scenario, severity, seed, teams)
-    elif choice.startswith("🏭"):
+    elif choice == "Moving to Production":
         page_production()
     else:
         key = list(PACKS)[pages.index(choice) - 1]
