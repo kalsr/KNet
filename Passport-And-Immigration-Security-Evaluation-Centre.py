@@ -66,4 +66,4 @@ NEWS = [
      "https://www.cnbc.com/2026/12/11/passport-data-cyber-hack-altman-gates-royals.html"),
     ("Al Jazeera, 12 Dec 2026. Who was affected and what are the risks",
      "https://www.aljazeera.com/news/2026/12/12/harry-meghan-altman-what-we-know-about-the-global-passport-data-exposure"),
-    ("Dark Reading. Technical account of the access control flaws",
+    ("Dark Reading. Technical account of the access control flaws",),
