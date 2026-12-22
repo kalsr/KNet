@@ -108,12 +108,12 @@ USE_CASES = {
 }
 
 
-def make_data(case_name, seed=42):
+def make_data(case_name, seed=42, n_rows=18):
     rng = random.Random(seed)
     if case_name == "Military Network AI Protection":
         rows = []
         destinations = ["Mission App A", "Approved Data Hub", "External Unknown Host", "Log Server", "Restricted Command Network"]
-        for i in range(1, 19):
+        for i in range(1, int(n_rows) + 1):
             dest = rng.choice(destinations)
             approved = dest in ["Mission App A", "Approved Data Hub", "Log Server"]
             zone = rng.choice(["Mission", "Enterprise", "Development"])
@@ -130,7 +130,7 @@ def make_data(case_name, seed=42):
         rows = []
         resources = ["Read-only Mission Data", "Personnel Records", "Security Policy Console", "System Administration API"]
         actions = ["Read", "Search", "Update", "Delete", "Change Permissions"]
-        for i in range(1, 19):
+        for i in range(1, int(n_rows) + 1):
             role = rng.choice(["Analyst", "Data Reader", "Automation Operator", "Administrator"])
             action = rng.choice(actions)
             resource = rng.choice(resources)
@@ -146,7 +146,7 @@ def make_data(case_name, seed=42):
         return pd.DataFrame(rows)
     if case_name == "AI Insider Threat Detection":
         rows = []
-        for i in range(1, 19):
+        for i in range(1, int(n_rows) + 1):
             records = rng.randint(15, 4000)
             failed = rng.randint(0, 7)
             change = rng.choice(["No", "No", "No", "Yes"])
@@ -172,7 +172,7 @@ def make_data(case_name, seed=42):
             ("ANALYST-02", "DATA-03", "Query authorized records", "Yes", "Sensitive"),
         ]
         rows = []
-        for i in range(1, 19):
+        for i in range(1, int(n_rows) + 1):
             sender, receiver, task, authorized, shared = rng.choice(pairs)
             handoffs = rng.randint(1, 6)
             status = "Authorized" if authorized == "Yes" else "Review"
@@ -184,7 +184,7 @@ def make_data(case_name, seed=42):
         return pd.DataFrame(rows)
     rows = []
     changes = ["Update service configuration", "Disable endpoint protection", "Rotate service credential", "Delete backup snapshot", "Update application setting", "Change firewall rule"]
-    for i in range(1, 19):
+    for i in range(1, int(n_rows) + 1):
         change = rng.choice(changes)
         impact = "High" if change in ["Disable endpoint protection", "Delete backup snapshot", "Change firewall rule"] else rng.choice(["Low", "Medium"])
         window = rng.choice(["Inside", "Inside", "Outside"])
@@ -291,6 +291,231 @@ def findings_text(case_name, df):
     return detail
 
 
+# ---------------------------------------------------------------------------
+# Data selection, real-data upload, concept diagrams and extra charts
+# ---------------------------------------------------------------------------
+
+STATUS_COLUMN = {
+    "Military Network AI Protection": "policy_status",
+    "AI Agent Zero Trust": "decision",
+    "AI Insider Threat Detection": "risk_level",
+    "Multi-Agent Security Monitoring": "event_status",
+    "AI Mission System Protection": "decision",
+}
+
+GROUP_COLUMN = {
+    "Military Network AI Protection": "mission_system",
+    "AI Agent Zero Trust": "role",
+    "AI Insider Threat Detection": "user_owner",
+    "Multi-Agent Security Monitoring": "sender_agent",
+    "AI Mission System Protection": "target_system",
+}
+
+NUMERIC_FIELDS = {"connections_per_hour", "records_accessed", "failed_attempts", "handoff_count"}
+YES_NO_FIELDS = {"approved_destination", "approved", "security_change", "authorized_relationship"}
+NOT_PROVIDED = "(not provided)"
+
+STATUS_COLORS = {
+    "Compliant": GREEN, "Review": RED, "Allow": GREEN, "Deny": RED, "Human Approval": AMBER,
+    "Low": GREEN, "Medium": AMBER, "High": RED, "Authorized": GREEN,
+    "Hold for Approval": RED,
+}
+
+
+def yes_no(value):
+    text = str(value).strip()
+    low = text.lower()
+    if low in {"yes", "y", "true", "t", "1"}:
+        return "Yes"
+    if low in {"no", "n", "false", "f", "0"}:
+        return "No"
+    return text
+
+
+def derive_status(case_name, df):
+    """Apply the same transparent demonstration rules used for synthetic data."""
+    df = df.copy()
+    status_col = STATUS_COLUMN[case_name]
+    if df.empty:
+        df[status_col] = pd.Series(dtype=str)
+        return df
+
+    if case_name == "Military Network AI Protection":
+        def rule(r):
+            ok = r["approved_destination"] == "Yes" and not (
+                r["source_zone"] == "Development" and r["destination"] == "Restricted Command Network")
+            return "Compliant" if ok else "Review"
+        df[status_col] = df.apply(rule, axis=1)
+
+    elif case_name == "AI Agent Zero Trust":
+        approved_list, decisions = [], []
+        for _, r in df.iterrows():
+            high = (str(r["privilege_level"]).strip().lower() == "high"
+                    or r["resource"] in ["Security Policy Console", "System Administration API"]
+                    or r["requested_action"] in ["Delete", "Change Permissions"])
+            if r["approved"] in ("Yes", "No"):
+                approved = r["approved"] == "Yes"
+            else:
+                approved = r["authentication"] == "Passed" and (
+                    r["role"] == "Administrator" or (not high and r["requested_action"] in ["Read", "Search"]))
+            approved_list.append("Yes" if approved else "No")
+            decisions.append("Allow" if approved else ("Human Approval" if r["authentication"] == "Passed" and high else "Deny"))
+        df["approved"] = approved_list
+        df[status_col] = decisions
+
+    elif case_name == "AI Insider Threat Detection":
+        def rule(r):
+            records, failed = float(r["records_accessed"]), float(r["failed_attempts"])
+            change, cls = r["security_change"], r["data_classification"]
+            unusual = records > 2200 or failed >= 5 or change == "Yes" or cls == "Controlled"
+            if unusual and (change == "Yes" or cls == "Controlled" or records > 3000):
+                return "High"
+            return "Medium" if unusual else "Low"
+        df[status_col] = df.apply(rule, axis=1)
+
+    elif case_name == "Multi-Agent Security Monitoring":
+        df[status_col] = df["authorized_relationship"].apply(lambda v: "Authorized" if v == "Yes" else "Review")
+
+    else:
+        def rule(r):
+            if r["approval_record"] == "Recorded" and r["change_window"] == "Inside":
+                return "Allow"
+            if r["impact"] == "High" or r["approval_record"] == "Missing":
+                return "Hold for Approval"
+            return "Review"
+        df[status_col] = df.apply(rule, axis=1)
+    return df
+
+
+def read_uploaded_file(uploaded):
+    name = uploaded.name.lower()
+    if name.endswith(".csv"):
+        return pd.read_csv(uploaded)
+    return pd.read_excel(uploaded)
+
+
+def prepare_uploaded(case_name, raw, mapping, recalculate):
+    """Map uploaded columns onto the use case fields, clean values and derive the status column if needed."""
+    fields = list(USE_CASES[case_name]["fields"].keys())
+    status_col = STATUS_COLUMN[case_name]
+    out = pd.DataFrame(index=raw.index)
+    missing = []
+    for field in fields:
+        source = mapping.get(field, NOT_PROVIDED)
+        if source == NOT_PROVIDED:
+            out[field] = None
+            if field != status_col:
+                missing.append(field)
+        else:
+            out[field] = raw[source]
+    for field in fields:
+        if field in NUMERIC_FIELDS:
+            out[field] = pd.to_numeric(out[field], errors="coerce").fillna(0)
+            if (out[field] % 1 == 0).all():
+                out[field] = out[field].astype(int)
+        else:
+            out[field] = out[field].fillna("Unknown").astype(str).str.strip()
+            if field in YES_NO_FIELDS:
+                out[field] = out[field].apply(yes_no)
+    derived = False
+    if recalculate or mapping.get(status_col, NOT_PROVIDED) == NOT_PROVIDED:
+        out = derive_status(case_name, out)
+        derived = True
+    used = {v for v in mapping.values() if v != NOT_PROVIDED}
+    for col in raw.columns:
+        if col not in used:
+            name = col if col not in out.columns else f"uploaded_{col}"
+            out[name] = raw[col].values
+    return out.reset_index(drop=True), missing, derived
+
+
+def _dot(body):
+    return (
+        'digraph G { rankdir=LR; bgcolor="transparent"; splines=true; nodesep=0.35; ranksep=0.45; '
+        'node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, '
+        f'color="{NAVY}", fillcolor="{LIGHT_BLUE}", fontcolor="#1F2937", penwidth=1.2]; '
+        'edge [color="#6B7280", penwidth=1.3, fontname="Helvetica", fontsize=9]; '
+        + body + " }"
+    )
+
+
+ENGINE = f'fillcolor="{BLUE}", fontcolor="white"'
+GOOD = f'fillcolor="{GREEN}", fontcolor="white"'
+HOLD = f'fillcolor="{AMBER}", fontcolor="white"'
+BAD = f'fillcolor="{RED}", fontcolor="white"'
+
+CONCEPT_DIAGRAMS = {
+    "Military Network AI Protection": _dot(
+        'a [label="AI agents\\nMission, Enterprise and\\nDevelopment zones"]; '
+        't [label="Network telemetry\\ndestination, protocol,\\nconnections per hour"]; '
+        'p [label="Approved destinations\\nzone and protocol policy"]; '
+        'b [label="Activity baseline"]; '
+        f'e [label="KNet policy and\\nbaseline comparison", {ENGINE}]; '
+        f'ok [label="Compliant\\nlog and continue", {GOOD}]; '
+        f'rv [label="Review\\nunapproved destination,\\nzone crossing, volume spike", {BAD}]; '
+        f'an [label="Analyst review and\\napproved response", {HOLD}]; '
+        'a -> t -> e; p -> e; b -> e; e -> ok; e -> rv -> an;'
+    ),
+    "AI Agent Zero Trust": _dot(
+        'a [label="AI agent request\\nresource and action"]; '
+        'id [label="Identity check\\nauthentication state"]; '
+        'r [label="Role and least-\\nprivilege policy"]; '
+        'pv [label="Privilege level\\nStandard or High"]; '
+        f'e [label="Continuous\\nauthorization decision", {ENGINE}]; '
+        f'al [label="Allow", {GOOD}]; '
+        f'ha [label="Human approval\\nhigh-privilege action", {HOLD}]; '
+        f'dn [label="Deny\\nfailed identity or\\nout-of-role request", {BAD}]; '
+        'a -> id -> e; r -> e; pv -> e; e -> al; e -> ha; e -> dn;'
+    ),
+    "AI Insider Threat Detection": _dot(
+        'a [label="AI agent activity\\nowner, access time"]; '
+        'v [label="Data access volume\\nrecords accessed"]; '
+        'c [label="Data classification\\nPublic to Controlled"]; '
+        'f [label="Failed attempts and\\nsecurity-setting changes"]; '
+        f'e [label="Combined indicator\\nrisk scoring", {ENGINE}]; '
+        f'lo [label="Low\\nnormal activity", {GOOD}]; '
+        f'me [label="Medium\\nmonitor", {HOLD}]; '
+        f'hi [label="High\\ninvestigation lead", {BAD}]; '
+        'a -> e; v -> e; c -> e; f -> e; e -> lo; e -> me; e -> hi;'
+    ),
+    "Multi-Agent Security Monitoring": _dot(
+        'o [label="Orchestrator agent"]; '
+        'w1 [label="Worker agent A"]; w2 [label="Worker agent B"]; '
+        'u [label="Unapproved agent", style="rounded,dashed,filled", fillcolor="#FDECEA"]; '
+        'tr [label="Trust relationship\\npolicy"]; '
+        f'e [label="Delegation and\\nhandoff monitor", {ENGINE}]; '
+        f'au [label="Authorized\\ninteraction", {GOOD}]; '
+        f'rv [label="Review\\nunauthorized pair, sensitive\\ndata, long handoff chain", {BAD}]; '
+        'o -> w1 [label="task"]; o -> w2 [label="task"]; w1 -> u [label="forward", style=dashed, color="#C0392B"]; '
+        'w1 -> e; w2 -> e; u -> e; tr -> e; e -> au; e -> rv;'
+    ),
+    "AI Mission System Protection": _dot(
+        'a [label="AI-initiated change\\nconfiguration or account"]; '
+        's [label="Target mission system\\nimpact rating"]; '
+        'w [label="Approved change window"]; '
+        'ap [label="Human approval record"]; '
+        f'e [label="Change-control\\ngate", {ENGINE}]; '
+        f'al [label="Allow\\napproved, in window", {GOOD}]; '
+        f'rv [label="Review", {HOLD}]; '
+        f'hd [label="Hold for approval or block\\nhigh impact or no approval", {BAD}]; '
+        'a -> e; s -> e; w -> e; ap -> e; e -> al; e -> rv; e -> hd;'
+    ),
+}
+
+
+def agent_graph_dot(df):
+    """Graph of observed agent-to-agent interactions; red edges need review."""
+    if df.empty or not {"sender_agent", "receiver_agent", "event_status"}.issubset(df.columns):
+        return None
+    edges = df.groupby(["sender_agent", "receiver_agent", "event_status"]).size().reset_index(name="n")
+    lines = []
+    for _, r in edges.iterrows():
+        color = RED if r["event_status"] != "Authorized" else GREEN
+        style = "dashed" if r["event_status"] != "Authorized" else "solid"
+        lines.append(f'"{r["sender_agent"]}" -> "{r["receiver_agent"]}" [label="{r["n"]}", color="{color}", fontcolor="{color}", style={style}];')
+    return _dot(" ".join(lines))
+
+
 st.markdown(
     f"""
     <div style="background:{NAVY};padding:22px 26px;border-radius:12px;margin-bottom:8px">
@@ -314,15 +539,122 @@ with st.sidebar:
     st.divider()
     st.markdown("### Demonstration controls")
     seed = st.number_input("Synthetic data seed", min_value=1, max_value=99999, value=42, step=1)
-    row_count_note = st.caption("Each use case generates 18 synthetic records. Change the seed to create another demonstration dataset.")
+    row_count_note = st.caption("Each use case generates 18 synthetic records by default. Use the data selection bar to change the record count, or change the seed to create another demonstration dataset.")
 
 config = USE_CASES[selected_case]
-df = make_data(selected_case, int(seed))
-alerts = risk_count(df, selected_case)
-findings = findings_text(selected_case, df)
+status_col = STATUS_COLUMN[selected_case]
+field_names = list(config["fields"].keys())
 
 st.markdown(f"## {selected_case}")
 st.write(config["mission"])
+
+# ---------------- Data selection bar ----------------
+st.markdown("### Data selection bar")
+with st.container(border=True):
+    bar1, bar2, bar3 = st.columns([1.3, 1.2, 1.5])
+    with bar1:
+        data_source = st.radio("Data source", ["Synthetic data", "Upload real data"],
+                               horizontal=True, key=f"source_{selected_case}")
+    with bar2:
+        record_count = st.slider("Synthetic records to generate", min_value=5, max_value=500, value=18, step=1,
+                                 key=f"rows_{selected_case}", disabled=data_source != "Synthetic data")
+    with bar3:
+        st.caption("Choose synthetic data or upload your own CSV or Excel file, then filter the records below. "
+                   "Everything on this page (metrics, findings, charts and exports) uses the selected records.")
+
+    source_df = None
+    data_label = "synthetic"
+    data_signature = f"syn_{seed}_{record_count}"
+
+    if data_source == "Upload real data":
+        up1, up2 = st.columns([2, 1])
+        with up1:
+            uploaded = st.file_uploader(f"Upload real data for {selected_case} (CSV or Excel)",
+                                        type=["csv", "xlsx", "xls"], key=f"upload_{selected_case}")
+        with up2:
+            template = make_data(selected_case, 7, 5)[field_names]
+            st.download_button("Download CSV template", data=template.to_csv(index=False).encode("utf-8"),
+                               file_name=f"knet_{selected_case.lower().replace(' ', '_')}_template.csv",
+                               mime="text/csv", key=f"template_{selected_case}")
+            st.caption("The template shows the expected columns. Other column names can be mapped after upload.")
+        if uploaded is not None:
+            try:
+                raw = read_uploaded_file(uploaded)
+            except ImportError:
+                raw = None
+                st.error("Reading Excel files requires openpyxl. Install it with: pip install openpyxl, or upload a CSV file.")
+            except Exception as exc:
+                raw = None
+                st.error(f"The file could not be read: {exc}")
+            if raw is not None and raw.empty:
+                st.error("The uploaded file contains no rows.")
+                raw = None
+            if raw is not None:
+                raw.columns = [str(c).strip() for c in raw.columns]
+                lower_map = {c.lower(): c for c in raw.columns}
+                options = [NOT_PROVIDED] + list(raw.columns)
+                mapping = {}
+                with st.expander("Column mapping (match your columns to the use case fields)", expanded=False):
+                    map_cols = st.columns(4)
+                    for i, field in enumerate(field_names):
+                        guess = lower_map.get(field.lower(), NOT_PROVIDED)
+                        hint = " (derived if not provided)" if field == status_col else ""
+                        mapping[field] = map_cols[i % 4].selectbox(
+                            f"{field}{hint}", options, index=options.index(guess),
+                            key=f"map_{selected_case}_{uploaded.name}_{field}")
+                recalc = st.checkbox(f"Recalculate {status_col} with the KNet demonstration rules",
+                                     value=mapping.get(status_col, NOT_PROVIDED) == NOT_PROVIDED,
+                                     key=f"recalc_{selected_case}_{uploaded.name}")
+                source_df, missing_fields, derived = prepare_uploaded(selected_case, raw, mapping, recalc)
+                data_label = "uploaded"
+                data_signature = f"up_{uploaded.name}_{len(raw)}"
+                st.success(f"Loaded {len(source_df)} records from {uploaded.name}."
+                           + (f" {status_col} was calculated using the demonstration rules." if derived else ""))
+                if missing_fields:
+                    st.warning("These fields were not found and were filled with 'Unknown' or 0, which can affect results: "
+                               + ", ".join(missing_fields))
+        else:
+            st.info("Upload a file to analyze real data. Synthetic data is shown until a file is uploaded.")
+
+    if source_df is None:
+        source_df = make_data(selected_case, int(seed), int(record_count))
+        data_label = "synthetic"
+
+    key_sfx = f"{selected_case}_{data_signature}"
+    flt1, flt2, flt3 = st.columns(3)
+    status_values = sorted(source_df[status_col].astype(str).unique().tolist())
+    chosen_status = flt1.multiselect(f"Filter by {status_col}", status_values, default=status_values,
+                                     key=f"status_{key_sfx}")
+    category_cols = [c for c in source_df.columns
+                     if c != status_col and source_df[c].dtype == object and 1 < source_df[c].nunique() <= 50]
+    filter_field = flt2.selectbox("Additional filter field", ["(none)"] + category_cols, key=f"ffield_{key_sfx}")
+    selected_df = source_df[source_df[status_col].astype(str).isin(chosen_status)]
+    if filter_field != "(none)":
+        field_values = sorted(source_df[filter_field].astype(str).unique().tolist())
+        chosen_values = flt3.multiselect(f"Values of {filter_field}", field_values, default=field_values,
+                                         key=f"fvalues_{key_sfx}_{filter_field}")
+        selected_df = selected_df[selected_df[filter_field].astype(str).isin(chosen_values)]
+    else:
+        flt3.caption("Pick an additional filter field to narrow the records further.")
+    selected_df = selected_df.reset_index(drop=True)
+
+    display_cols = st.multiselect("Columns to display", list(source_df.columns), default=list(source_df.columns),
+                                  key=f"cols_{key_sfx}")
+    st.markdown(f"**Entire selected {data_label} dataset: {len(selected_df)} of {len(source_df)} records**")
+    shown = selected_df[display_cols] if display_cols else selected_df
+    st.dataframe(shown, use_container_width=True, hide_index=True,
+                 height=min(600, 40 + 35 * max(len(shown), 1)))
+    st.download_button("Download selected records as CSV", data=selected_df.to_csv(index=False).encode("utf-8"),
+                       file_name=f"knet_{selected_case.lower().replace(' ', '_')}_selected_{data_label}_data.csv",
+                       mime="text/csv", key=f"dl_selected_{key_sfx}")
+
+if data_label == "uploaded":
+    st.warning("Uploaded data is being analyzed with the same transparent demonstration rules. "
+               "Results are investigation leads only and must be validated by authorized security personnel.")
+
+df = selected_df
+alerts = risk_count(df, selected_case)
+findings = findings_text(selected_case, df)
 
 tab_overview, tab_data, tab_export = st.tabs(["Use case explanation", "Synthetic data and analysis", "Export results"])
 
@@ -354,6 +686,9 @@ with tab_overview:
                        yaxis=dict(visible=False, range=[-0.6, 0.6]), plot_bgcolor="white", paper_bgcolor="white")
     st.plotly_chart(flow, use_container_width=True)
     st.caption("Conceptual workflow. Actual deployment would require approved identity, telemetry, policy, and response integrations.")
+    st.markdown(f"### Concept diagram: {selected_case}")
+    st.graphviz_chart(CONCEPT_DIAGRAMS[selected_case], use_container_width=True)
+    st.caption("Concept diagram of the inputs, checks and outcomes for this use case.")
 
 with tab_data:
     st.markdown("### Demonstration results")
@@ -364,7 +699,7 @@ with tab_data:
     st.markdown("### Findings and analyst interpretation")
     st.warning(findings)
     st.markdown(f"**What to investigate:** {config['finding']}")
-    st.markdown("### Entire selected synthetic dataset")
+    st.markdown(f"### Entire selected {data_label} dataset")
     st.dataframe(df, use_container_width=True, hide_index=True, height=440)
     st.download_button(
         "Download raw synthetic data as CSV",
@@ -373,18 +708,41 @@ with tab_data:
         mime="text/csv"
     )
     st.markdown("### Charts and visual analysis")
-    if selected_case == "Military Network AI Protection":
+    if df.empty:
+        st.info("No records match the current selection. Adjust the data selection bar to see charts.")
+    else:
+        bar_a, bar_b = st.columns(2)
+        status_counts = df[status_col].astype(str).value_counts().rename_axis(status_col).reset_index(name="Records")
+        bar_a.plotly_chart(px.bar(status_counts, x=status_col, y="Records", color=status_col, text="Records",
+                                  title=f"Selected records by {status_col}",
+                                  color_discrete_map=STATUS_COLORS), use_container_width=True)
+        group_col = GROUP_COLUMN[selected_case]
+        grouped = df.groupby([group_col, status_col]).size().reset_index(name="Records")
+        bar_b.plotly_chart(px.bar(grouped, x=group_col, y="Records", color=status_col, barmode="stack",
+                                  title=f"{status_col} by {group_col}",
+                                  color_discrete_map=STATUS_COLORS), use_container_width=True)
+    if df.empty:
+        pass
+    elif selected_case == "Military Network AI Protection":
         chart = px.bar(df, x="agent_id", y="connections_per_hour", color="policy_status",
                        title="Network connections per hour by AI agent",
                        color_discrete_map={"Compliant": GREEN, "Review": RED})
         st.plotly_chart(chart, use_container_width=True)
         pie = df["policy_status"].value_counts().rename_axis("Policy status").reset_index(name="Events")
         st.plotly_chart(px.pie(pie, names="Policy status", values="Events", title="Network policy assessment"), use_container_width=True)
+        dest = df.groupby(["destination", "policy_status"])["connections_per_hour"].sum().reset_index()
+        st.plotly_chart(px.bar(dest, x="destination", y="connections_per_hour", color="policy_status", barmode="stack",
+                               title="Total connections per hour by destination",
+                               color_discrete_map={"Compliant": GREEN, "Review": RED}), use_container_width=True)
     elif selected_case == "AI Agent Zero Trust":
         counts = df.groupby(["decision", "privilege_level"]).size().reset_index(name="Requests")
         st.plotly_chart(px.bar(counts, x="decision", y="Requests", color="privilege_level",
                                title="Access decisions by requested privilege level", barmode="group"), use_container_width=True)
         st.plotly_chart(px.pie(df, names="role", title="Requests by assigned agent role"), use_container_width=True)
+        res = df.groupby(["resource", "decision"]).size().reset_index(name="Requests")
+        st.plotly_chart(px.bar(res, x="resource", y="Requests", color="decision", barmode="stack",
+                               title="Access decisions by requested resource",
+                               color_discrete_map={"Allow": GREEN, "Human Approval": AMBER, "Deny": RED}), use_container_width=True)
     elif selected_case == "AI Insider Threat Detection":
         st.plotly_chart(px.scatter(df, x="records_accessed", y="failed_attempts", color="risk_level",
                                    size="records_accessed", hover_name="agent_id",
@@ -392,6 +750,10 @@ with tab_data:
                                    color_discrete_map={"Low": GREEN, "Medium": AMBER, "High": RED}), use_container_width=True)
         st.plotly_chart(px.histogram(df, x="data_classification", color="risk_level",
                                      title="Activity by data classification", barmode="group"), use_container_width=True)
+        owner = df.groupby("user_owner")["records_accessed"].sum().reset_index()
+        st.plotly_chart(px.bar(owner, x="user_owner", y="records_accessed", text="records_accessed",
+                               title="Total records accessed by owning team",
+                               color_discrete_sequence=[BLUE]), use_container_width=True)
     elif selected_case == "Multi-Agent Security Monitoring":
         edges = df.groupby(["sender_agent", "receiver_agent", "event_status"]).size().reset_index(name="Interactions")
         st.plotly_chart(px.bar(edges, x="sender_agent", y="Interactions", color="event_status",
@@ -399,6 +761,14 @@ with tab_data:
                                barmode="stack"), use_container_width=True)
         st.plotly_chart(px.histogram(df, x="handoff_count", color="event_status",
                                      title="Delegation handoff count", barmode="group"), use_container_width=True)
+        shared = df.groupby(["data_shared", "event_status"]).size().reset_index(name="Interactions")
+        st.plotly_chart(px.bar(shared, x="data_shared", y="Interactions", color="event_status", barmode="stack",
+                               title="Data shared between agents by classification",
+                               color_discrete_map={"Authorized": GREEN, "Review": RED}), use_container_width=True)
+        graph = agent_graph_dot(df)
+        if graph:
+            st.markdown("**Observed agent relationship graph** (green: authorized, red dashed: review; labels show interaction counts)")
+            st.graphviz_chart(graph, use_container_width=True)
         st.caption("The chart summarizes relationships. A production graph view should use verified agent identities and authorized relationship data.")
     else:
         st.plotly_chart(px.bar(df, x="change_id", color="decision",
@@ -406,12 +776,16 @@ with tab_data:
                                color_discrete_map={"Allow": GREEN, "Hold for Approval": RED, "Review": AMBER}), use_container_width=True)
         st.plotly_chart(px.histogram(df, x="impact", color="decision",
                                      title="Change impact compared with response decision", barmode="group"), use_container_width=True)
+        req = df.groupby(["requested_change", "decision"]).size().reset_index(name="Changes")
+        st.plotly_chart(px.bar(req, y="requested_change", x="Changes", color="decision", orientation="h", barmode="stack",
+                               title="Decisions by requested change type",
+                               color_discrete_map={"Allow": GREEN, "Hold for Approval": RED, "Review": AMBER}), use_container_width=True)
 
 with tab_export:
     st.markdown("### Export this use case")
     st.write("Each report contains the selected use case explanation, demonstration findings, and the complete synthetic dataset.")
     report_text = (
-        f"{APP_NAME}\n{AUTHOR_LINE}\n\nUse case: {selected_case}\n\n"
+        f"{APP_NAME}\n{AUTHOR_LINE}\n\nUse case: {selected_case}\nData source: {data_label} ({len(df)} selected records)\n\n"
         f"Purpose:\n{config['mission']}\n\nHow it works:\n{config['how']}\n\n"
         f"How the application can help:\n{config['benefit']}\n\nFindings:\n{findings}\n\n"
         f"Field guide:\n" + "\n".join([f"{k}: {v}" for k, v in config["fields"].items()]) +
