@@ -1,5 +1,3 @@
-
-
 # KNet AI PhishingShield
 # Developed by Randy Singh from Kalsnet (KNet) Consulting
 
@@ -1077,8 +1075,24 @@ USECASES = {
     ),
 }
 KEYS = list(USECASES)
-PAGES = {"dash": ("Executive Security Dashboard", "Dashboard"), **{k: (v["nav"], v["tab"]) for k, v in USECASES.items()}, "config": ("Security Configuration and Reports", "Configuration"), "mock": ("Mock GUI of the Application", "Mock GUI")}
-ROLES = {"Viewer": set(), "Analyst": {"content", "upload", "export"}, "Incident Responder": {"content", "upload", "export", "respond"}, "Administrator": {"content", "upload", "export", "respond", "configure"}}
+PAGES = {"dash": ("Executive Security Dashboard", "Dashboard"), **{k: (v["nav"], v["tab"]) for k, v in USECASES.items()}, "config": ("Security Configuration and Reports", "Configuration")}
+ROLES = {
+    "Viewer": set(),
+    "Analyst": {"content", "records", "demo", "upload", "export"},
+    "Incident Responder": {"content", "records", "demo", "upload", "export", "respond", "audit"},
+    "Administrator": {"content", "records", "demo", "upload", "export", "respond", "audit", "configure"},
+}
+PERMISSIONS = [
+    ("content", "See message text, links and evidence"),
+    ("demo", "Open the live demo for a record"),
+    ("records", "See every record in full"),
+    ("upload", "Upload, load and edit data"),
+    ("export", "Prepare and download reports"),
+    ("respond", "Release held requests and run playbooks"),
+    ("audit", "Open configuration, reports and the audit trail"),
+    ("configure", "Change weights, thresholds, domains and seed"),
+]
+USECASE_TABS = [("Explanation", None), ("Live demo", "demo"), ("Charts", None), ("All records", "records"), ("Fields and formulas", None), ("Reports", "export")]
 
 
 def severity(score, limits):
@@ -1826,21 +1840,134 @@ table.knet td {{padding:.5rem .65rem;border-bottom:1px solid rgba(128,128,128,.2
 .knet-msg {{border:1px solid rgba(128,128,128,.4);border-left:5px solid {BLUE};border-radius:8px;padding:.8rem 1rem;white-space:pre-wrap;overflow-wrap:anywhere}}
 .knet-msg mark {{background:#ffe08a;color:#191919;padding:0 .15rem;border-radius:3px}}
 .knet-block {{background:#fdeaea;color:#5c1010;border:2px solid #dc3c3d;border-radius:10px;padding:1.2rem;text-align:center}}
-.mock {{border:2px solid #9db4d8;border-radius:12px;overflow:hidden;background:#fff;color:#191919;font-size:.8rem;min-width:860px}}
-.mock .bar {{background:#e8edf5;padding:.4rem .8rem;color:#555}}
-.mock .grid {{display:grid;grid-template-columns:215px 1fr}}
-.mock .side {{background:#f3f6fb;padding:.8rem;border-right:1px solid #d5deec}}
-.mock .side div {{padding:.24rem .45rem;border-radius:5px;margin:.1rem 0}}
-.mock .on {{background:{BLUE};color:#fff}}
-.mock .main {{padding:.9rem 1.1rem}}
-.mock .row {{display:flex;gap:.55rem;flex-wrap:wrap;margin:.55rem 0}}
-.mock .chip {{border:1px solid #b9c7de;border-radius:6px;padding:.25rem .55rem;background:#fff}}
-.mock .chip.on {{background:{BLUE};color:#fff;border-color:{BLUE}}}
-.mock .card {{flex:1;border:1px solid #d5deec;border-radius:8px;padding:.6rem;min-width:130px}}
-.mock .fill {{height:9px;border-radius:4px;background:{SERIES_BLUE}}}
-.mock .track {{height:9px;border-radius:4px;background:#e3e8f0;margin:.2rem 0 .45rem}}
 </style>
 """
+
+
+def allowed_pages():
+    """Configuration is only listed for roles that may open it."""
+    return [k for k in PAGES if k != "config" or can("audit") or can("configure")]
+
+
+def role_changed():
+    audit("Role changed", st.session_state.get("role", ""))
+
+
+def role_panel():
+    """Show in the left panel what the current role can and cannot do."""
+    role = st.session_state.get("role", "Administrator")
+    yes_list = [label for name, label in PERMISSIONS if name in ROLES[role]]
+    no_list = [label for name, label in PERMISSIONS if name not in ROLES[role]]
+    with st.expander(f"Access for the {role} role", expanded=False):
+        if yes_list:
+            st.markdown("**Allowed**\n" + "\n".join(f"- {t}" for t in yes_list))
+        else:
+            st.markdown("**Allowed**\n- Dashboard, explanations, charts and formulas only")
+        if no_list:
+            st.markdown("**Not allowed**\n" + "\n".join(f"- {t}" for t in no_list))
+
+
+def dashboard_data_bar():
+    """Pick a use case on the dashboard and see every selected record."""
+    s = st.session_state
+    with st.container(border=True):
+        st.markdown("**Synthetic data bar**")
+        a, b, c = st.columns([2, 2, 1])
+        options = ["all"] + KEYS
+        pick = a.selectbox("Use case", options, format_func=lambda k: "All ten use cases" if k == "all" else f"{KEYS.index(k) + 1}. {USECASES[k]['nav']}", key="dash_pick")
+        sev = b.multiselect("Severity", SEVERITIES, default=SEVERITIES, key="dash_sev")
+        low = c.number_input("Minimum score", 0, 100, 0, key="dash_min")
+        first = ["record_id", "risk_score", "severity", "recommended_action"]
+        if pick == "all":
+            frames = []
+            for k in KEYS:
+                _, label, (df, *_) = active(k)
+                frames.append(df[first].assign(use_case=USECASES[k]["nav"], data_source="Uploaded" if label.startswith("uploaded") else f"Synthetic, seed {s.seed}"))
+            view = pd.concat(frames, ignore_index=True)[["use_case"] + first + ["data_source"]]
+            note = "Summary columns for every use case. Choose one use case to see all of its fields."
+        else:
+            _, label, (df, *_) = active(pick)
+            view = privacy(df, USECASES[pick])[first + [col for col in df.columns if col not in first]]
+            note = f"Showing {label}."
+        total = len(view)
+        view = view[view["severity"].isin(sev) & (view["risk_score"] >= low)]
+        if not can("records"):
+            view = view[["use_case"] + first if "use_case" in view else first]
+            note += f" The {s.role} role sees summary columns only."
+        st.dataframe(view, hide_index=True, height=min(560, 40 + 35 * max(len(view), 1)), column_config={**{col: st.column_config.Column(pretty(col)) for col in view.columns}, "risk_score": st.column_config.ProgressColumn("Risk score", min_value=0, max_value=100, format="%.1f")})
+        st.caption(f"{len(view)} of {total} records selected. {note}")
+        if can("export"):
+            st.download_button("Download the selected records as CSV", to_csv(view), "KNet_dashboard_selected_records.csv", "text/csv", key="dash_csv")
+
+
+@st.cache_data(show_spinner=False)
+def weakness_png(key):
+    """Draw each signal, the weakness it targets and the control that closes it."""
+    spec = USECASES[key]
+    rows = spec["factors"]
+    n = len(rows)
+    fig = Figure(figsize=(12, 0.95 * n + 1.3))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, n + 1.3)
+    ax.axis("off")
+    heads = [(2, "Signal the system checks", "#1757ac"), (36, "Weakness the attacker uses", "#dc3c3d"), (70, "Control that closes it", "#0a7a2f")]
+    for x, title, color in heads:
+        ax.text(x + 14, n + 0.75, title, fontsize=13, fontweight="bold", color=color, ha="center", va="center")
+    for i, f in enumerate(rows):
+        y = n - 1 - i + 0.12
+        cells = [(2, f"{f[0]} (weight {f[1]})", "#e8f1fd", "#1757ac"), (36, f[4], "#fdeaea", "#dc3c3d"), (70, f[5], "#e7f6ea", "#0a7a2f")]
+        for x, text, fill, edge in cells:
+            ax.add_patch(FancyBboxPatch((x, y), 28, 0.72, boxstyle="round,pad=0.08,rounding_size=0.2", facecolor=fill, edgecolor=edge, linewidth=1.3))
+            ax.text(x + 14, y + 0.36, textwrap.fill(text, 40), fontsize=10, ha="center", va="center", color="#191919")
+        for x in (30.2, 64.2):
+            ax.annotate("", xy=(x + 5.4, y + 0.36), xytext=(x, y + 0.36), arrowprops=dict(arrowstyle="-|>", color="#8a8f98", lw=1.6))
+    return fig_png(fig)
+
+
+def explain_visuals(key, df, signals):
+    """Diagrams and bar charts that explain the use case on its Explanation tab."""
+    spec, w = USECASES[key], shares(key)
+    names = [f[0] for f in spec["factors"]]
+    st.subheader("How the signals become a decision")
+    st.image(flow_png(key, tuple(st.session_state.weights[key])), width="stretch")
+    st.subheader("Weakness and the control that closes it")
+    st.image(weakness_png(key), width="stretch")
+    a, b = st.columns(2)
+    with a:
+        fig = go.Figure(go.Bar(y=names[::-1], x=w[::-1], orientation="h", marker_color=SERIES_BLUE, text=[f"{x:.0f}" for x in w[::-1]], textposition="outside", cliponaxis=False))
+        chart(fig, "Weight of each signal", "Weight out of 100", key=f"ex_w_{key}", height=110 + 44 * len(names), note="Larger weights move the score more when the signal fires.")
+    with b:
+        fig = go.Figure()
+        for name, part, color in split_groups(df):
+            if len(part):
+                rate = (signals[part.index] >= 0.5).mean(axis=0) * 100
+                fig.add_bar(y=names[::-1], x=rate[::-1], orientation="h", name=name, marker_color=color)
+        fig.update_xaxes(range=[0, 100])
+        chart(fig, "How often each signal fires", "Percent of records with signal of 0.5 or more", key=f"ex_r_{key}", height=110 + 44 * len(names), note="Signals that fire for attacks but rarely for honest records separate the two best.")
+    counts = df["severity"].value_counts()
+    fig = go.Figure(go.Bar(x=[spec["actions"][i] for i in range(4)], y=[int(counts.get(s, 0)) for s in SEVERITIES], marker_color=[SEV_COLOR[s] for s in SEVERITIES], text=[f"{s}: {int(counts.get(s, 0))}" for s in SEVERITIES], textposition="outside", cliponaxis=False))
+    chart(fig, "What the application would do with the current records", "", "Records", key=f"ex_a_{key}", height=420, note="Each bar is the recommended action for one severity band.")
+
+
+def common_charts(key, df, signals, points):
+    """Charts shown for every use case on the Charts tab."""
+    spec = USECASES[key]
+    names = [f[0] for f in spec["factors"]]
+    low, high, top = st.session_state.limits
+    fig = go.Figure()
+    for sev in SEVERITIES:
+        part = df[df["severity"] == sev]
+        if len(part):
+            fig.add_histogram(x=part["risk_score"], name=sev, marker_color=SEV_COLOR[sev], xbins=dict(start=0, end=100, size=5))
+    for t in (low, high, top):
+        fig.add_vline(x=t, line=dict(color=GREY, dash="dash", width=1.5))
+    fig.update_layout(barmode="stack")
+    fig.update_xaxes(range=[0, 100])
+    chart(fig, "Spread of risk scores", "Risk score", "Records", key=f"cc_h_{key}", height=360, note=f"Dashed lines mark where Medium ({low}), High ({high}) and Critical ({top}) begin.")
+    avg = points.mean(axis=0)
+    fig = go.Figure(go.Bar(x=names, y=avg, marker_color=SERIES_BLUE, text=[f"{v:.1f}" for v in avg], textposition="outside", cliponaxis=False))
+    chart(fig, "Average points each signal adds across all records", "", "Average points", key=f"cc_p_{key}", height=400)
 
 
 def init_state():
@@ -2008,10 +2135,12 @@ def data_bar(key):
     with st.container(border=True):
         st.markdown("**Data bar**")
         a, b = st.columns([1, 1])
-        options = ["Synthetic data", "My uploaded data"]
-        pick = a.radio("Data source", options, index=options.index(s.source.get(key, options[0])), horizontal=True, key=f"src_{key}")
+        options = ["Synthetic data", "My uploaded data"] if can("upload") else ["Synthetic data"]
+        if s.source.get(key) not in options:
+            s.source[key] = options[0]
+        pick = a.radio("Data source", options, index=options.index(s.source.get(key, options[0])), horizontal=True, key=f"src_{key}_{len(options)}")
         s.source[key] = pick
-        if pick == options[1]:
+        if pick == "My uploaded data":
             upload_panel(key)
             if key not in s.uploads:
                 st.info("Nothing is loaded yet, so the synthetic records are still shown below.")
@@ -2252,21 +2381,29 @@ def usecase_page(key):
     b.metric("High or Critical", int(counts.get("High", 0) + counts.get("Critical", 0)))
     c.metric("Average score", f"{df['risk_score'].mean():.1f}")
     d.metric("Selected score", f"{df.at[index, 'risk_score']:.1f}")
-    tabs = st.tabs(["Explanation", "Live demo", "Charts", "All records", "Fields and formulas", "Reports"])
-    with tabs[0]:
+    names = [n for n, need in USECASE_TABS if need is None or can(need)]
+    hidden = [n for n, need in USECASE_TABS if need is not None and not can(need)]
+    if hidden:
+        st.caption(f"The {s.role} role cannot open: " + ", ".join(hidden) + ". Choose another role in the left panel to see them.")
+    tabs = dict(zip(names, st.tabs(names)))
+    with tabs["Explanation"]:
         overview(key)
-    with tabs[1]:
-        demo(key, raw, df, points, evidence, index)
-    with tabs[2]:
+        explain_visuals(key, df, signals)
+    if "Live demo" in tabs:
+        with tabs["Live demo"]:
+            demo(key, raw, df, points, evidence, index)
+    with tabs["Charts"]:
         factor_chart(spec, points[index], shares(key), f"fac_{key}")
         severity_chart(df, f"sev_{key}")
+        common_charts(key, df, signals, points)
         special_charts(key, df, points, index, s.limits)
         acc = accuracy(df, s.limits)
         if acc:
             st.subheader("How well the score matches the known answers")
             html_table(["Known answer", "Scored High or Critical", "Scored Low or Medium"], [["Attack", f"{acc['tp']} caught", f"{acc['fn']} missed"], ["Legitimate", f"{acc['fp']} wrongly flagged", f"{acc['tn']} correctly passed"]], [30, 35, 35])
             st.caption(f"Precision = caught / all flagged = {acc['precision']:.0%}. Recall = caught / all attacks = {acc['recall']:.0%}. Missed attacks scored Medium still go to review. Lowering the High threshold in Configuration catches more attacks and flags more honest records.")
-    with tabs[3]:
+    if "All records" in tabs:
+      with tabs["All records"]:
         word = "synthetic" if label.startswith("synthetic") else "uploaded"
         st.subheader(f"All {len(df)} {word} records")
         pick = st.multiselect("Show severity", SEVERITIES, default=SEVERITIES, key=f"flt_{key}")
@@ -2275,9 +2412,10 @@ def usecase_page(key):
         view = view[view["severity"].isin(pick)]
         st.dataframe(view, hide_index=True, height=560, column_config={**{c: st.column_config.Column(pretty(c)) for c in view.columns}, "risk_score": st.column_config.ProgressColumn("Risk score", min_value=0, max_value=100, format="%.1f")})
         st.caption(f"{len(view)} of {len(df)} records shown. Scroll sideways for every field.")
-    with tabs[4]:
+    with tabs["Fields and formulas"]:
         formulas(key, df, points, index)
-    with tabs[5]:
+    if "Reports" in tabs:
+      with tabs["Reports"]:
         st.subheader("Professional report")
         st.write(f"The PDF, Word and text reports hold the full explanation, concept diagram, charts, formulas, selected record {defang(df.at[index, 'record_id'])}, record list and field guide. The CSV holds every record with its score and the points for each factor.")
         everyone = st.checkbox("Include the record list in the PDF, Word and text files", value=True, key=f"all_{key}")
@@ -2345,7 +2483,9 @@ def dashboard_page():
     b.metric("Critical", int(table["critical"].sum()))
     c.metric("High", int(table["high"].sum()))
     d.metric("Use cases", len(table))
-    tabs = st.tabs(["Executive view", "Architecture and controls", "Who benefits", "Reports"])
+    dashboard_data_bar()
+    names = ["Executive view", "Architecture and controls", "Who benefits"] + (["Reports"] if can("export") else [])
+    tabs = st.tabs(names)
     with tabs[0]:
         st.info(summary_text(table))
         fig = go.Figure([go.Bar(y=table["use_case"][::-1], x=table[s.lower()][::-1], name=s, orientation="h", marker=dict(color=SEV_COLOR[s], line=dict(width=1, color="white"))) for s in SEVERITIES])
@@ -2366,7 +2506,8 @@ def dashboard_page():
         st.warning("This application is the analyst interface. Real enforcement needs secure connections to email gateways, identity platforms, web proxies, SIEM and SOAR systems, and uploads should be handled in a controlled environment.")
     with tabs[2]:
         html_table(["Organization", "What it protects"], CUSTOMERS, [32, 68])
-    with tabs[3]:
+    if can("export"):
+      with tabs[3]:
         s = st.session_state
         export_panel("Executive_Summary", lambda: (summary_blocks(table, top), meta_lines("current data in every use case", s.role)), table, hashlib.sha256((table.to_csv() + top.to_csv()).encode()).hexdigest())
 
@@ -2438,8 +2579,7 @@ def config_page():
                 st.error("Enter at least one domain.")
         st.caption("The registered domain is found with a simple rule. For unusual country endings, use a public suffix list in production.")
     with tabs[3]:
-        names = [("content", "See message text"), ("upload", "Upload and edit data"), ("export", "Export reports"), ("respond", "Release and respond"), ("configure", "Change settings")]
-        html_table(["Role"] + [n[1] for n in names], [[r] + ["Yes" if p[0] in allowed else "No" for p in names] for r, allowed in ROLES.items()])
+        html_table(["Permission"] + list(ROLES), [[label] + ["Yes" if name in allowed else "No" for allowed in ROLES.values()] for name, label in PERMISSIONS], [34] + [16.5] * len(ROLES))
         st.warning("The role switch in the left panel demonstrates RBAC. It is not a sign in. Connect an identity platform before real use.")
     with tabs[4]:
         if audit_ok(s.audit):
@@ -2451,29 +2591,6 @@ def config_page():
         if can("export"):
             st.download_button("Download audit trail as CSV", to_csv(log), "KNet_audit_trail.csv", "text/csv")
         st.caption("Entries last for this session. Send them to write protected storage in production.")
-
-
-def mock_page():
-    st.header("Mock GUI of the Application")
-    st.write("This picture shows how the screens are arranged. The values come from the first synthetic email.")
-    df, _, pts, why = score_table("email", synthetic("email", 42), tuple(float(f[1]) for f in USECASES["email"]["factors"]), (30, 60, 85), tuple(DEFAULT_PROTECTED))
-    r = df.iloc[0]
-    side = "".join(f"<div class='{'on' if k == 'email' else ''}'>{html.escape(v[0])}</div>" for k, v in PAGES.items())
-    tabs = "".join(f"<span class='chip {'on' if k == 'email' else ''}'>{html.escape(v[1])}</span>" for k, v in PAGES.items())
-    bars = "".join(f"{f[0]}: {p:.0f} of {f[1]}<div class='track'><div class='fill' style='width:{p / f[1] * 100:.0f}%'></div></div>" for f, p in zip(USECASES["email"]["factors"], pts[0]))
-    inner = "".join(f"<span class='chip {'on' if t == 'Live demo' else ''}'>{t}</span>" for t in ["Explanation", "Live demo", "Charts", "All records", "Fields and formulas", "Reports"])
-    st.html(f"""<div class='knet-scroll'><div class='mock'><div class='bar'>Browser window: {APP_NAME}</div><div class='grid'>
-<div class='side'><b>Role</b><div class='chip'>Administrator</div><b>Navigation</b>{side}</div>
-<div class='main'><div style='color:{BLUE};font-weight:800;font-size:1.7rem'>{APP_NAME}</div><div style='color:{BLUE};font-weight:800;font-size:1.05rem'>{APP_BYLINE}</div>
-<div class='row'>{tabs}</div>
-<div class='card'><b>Data bar</b><div class='row'><span class='chip on'>Synthetic data</span><span class='chip'>My uploaded data</span></div>Slide to select a record: EML-001<div class='track'><div class='fill' style='width:4%'></div></div></div>
-<div class='row'>{inner}</div>
-<div class='row'><div class='card' style='background:{SEV_COLOR[r['severity']]};color:#fff'><b style='font-size:1.5rem'>{r['risk_score']:.0f} / 100</b><br>{r['severity']} risk<br>{r['recommended_action']}</div>
-<div class='card'><b>Findings</b><br>Unverified sender identity<br>Suspicious login destination<br>Request for employee credentials<br>Urgent account language<br>Domain reputation concerns</div></div>
-<div class='card'><b>Points by factor</b><br>{bars}</div>
-<div class='row'><span class='chip on'>Download PDF</span><span class='chip on'>Download Word</span><span class='chip on'>Download Text</span><span class='chip on'>Download CSV</span></div></div></div></div></div>""")
-    st.subheader("Guide to the screen")
-    html_table(["Area", "Purpose"], [["Title bar", "Application name and developer in large bold blue text"], ["Left panel", "Role choice and full navigation"], ["Tab bar", "One tab for each use case, plus dashboard, configuration and this page"], ["Data bar", "Choose synthetic or uploaded data and slide to a record"], ["Inner tabs", "Explanation, live demo, charts, all records, formulas and reports"], ["Report buttons", "PDF, Word, text and CSV downloads"]], [22, 78])
 
 
 def move(source):
@@ -2488,18 +2605,19 @@ def main():
     init_state()
     s = st.session_state
     st.html(CSS + f"<p class='knet-title'>{APP_NAME}</p><p class='knet-by'>{APP_BYLINE}</p><div class='knet-rule'></div>")
-    s.nav_side = s.nav_top = s.page
     with st.sidebar:
-        st.selectbox("Role", list(ROLES), index=3, key="role", help="Demonstrates role based access")
-        st.radio("Navigation", list(PAGES), format_func=lambda k: PAGES[k][0], key="nav_side", on_change=move, args=("nav_side",))
+        st.selectbox("Role", list(ROLES), index=3, key="role", help="Demonstrates role based access", on_change=role_changed)
+        pages = allowed_pages()
+        if s.page not in pages:
+            s.page = "dash"
+        s.nav_side = s.page
+        st.radio("Navigation", pages, format_func=lambda k: PAGES[k][0], key="nav_side", on_change=move, args=("nav_side",))
+        role_panel()
         st.caption("Developed by Randy Singh, Kalsnet Consulting Group")
-    st.segmented_control("Tabs", list(PAGES), format_func=lambda k: PAGES[k][1], key="nav_top", on_change=move, args=("nav_top",), label_visibility="collapsed")
     if s.page == "dash":
         dashboard_page()
     elif s.page == "config":
         config_page()
-    elif s.page == "mock":
-        mock_page()
     else:
         usecase_page(s.page)
 
