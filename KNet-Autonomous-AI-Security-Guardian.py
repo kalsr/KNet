@@ -10,20 +10,57 @@
     # Part 4  Reports: PDF, Word, text and CSV
     # Part 5  Interface: tabs on the left and all pages
 
+import importlib
+import importlib.util
 import io
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import textwrap
 from collections import namedtuple
 from datetime import date, datetime, timedelta
 from xml.sax.saxutils import escape
+
+
+# Packages this application needs: import name and install name. The normal place to list them is
+# requirements.txt. If the host did not install one, it is installed here once when the application starts.
+PACKAGES = {"altair": "altair", "networkx": "networkx", "numpy": "numpy", "pandas": "pandas", "vl_convert": "vl-convert-python",
+            "docx": "python-docx", "pypdf": "pypdf", "reportlab": "reportlab", "sklearn": "scikit-learn"}
+
+
+def install_missing():
+    need = [pkg for mod, pkg in PACKAGES.items() if importlib.util.find_spec(mod) is None]
+    if not need or os.environ.get("KNET_INSTALL_TRIED"):
+        return
+    os.environ["KNET_INSTALL_TRIED"] = "1"
+    folder = tempfile.mkdtemp(prefix="knet_packages_")
+    commands = [[sys.executable, "-m", "pip", "install", "--quiet", "--target", folder, *need]]
+    if uv := shutil.which("uv"):
+        commands.append([uv, "pip", "install", "--quiet", "--python", sys.executable, "--target", folder, *need])
+    for command in commands:
+        try:
+            r = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print("Package installation failed:", e, file=sys.stderr)
+            continue
+        if r.returncode == 0:
+            sys.path.append(folder)
+            importlib.invalidate_caches()
+            return
+        print("Package installation failed:", r.stderr[-2000:], file=sys.stderr)
+
+
+install_missing()
 
 import altair as alt
 import networkx as nx
 import numpy as np
 import pandas as pd
 import streamlit as st
-import vl_convert as vlc
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
@@ -39,6 +76,11 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import CondPageBreak, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sklearn.ensemble import IsolationForest
 from streamlit import config as st_config
+
+try:
+    import vl_convert as vlc
+except ImportError:
+    vlc = None      # The application still runs. Reports are created without pictures.
 
 
 # ============================================================================
@@ -1103,12 +1145,14 @@ def failures_chart(results):
 
 
 def png(chart, width=620):
-    """Image for reports."""
+    """Image for reports, or None when the picture converter is not installed."""
+    if vlc is None:
+        return None
     return vlc.vegalite_to_png(chart.properties(width=width).to_dict(), scale=2)
 
 
 def svg_png(svg):
-    return vlc.svg_to_png(svg, scale=2)
+    return None if vlc is None else vlc.svg_to_png(svg, scale=2)
 
 
 # ------------------------------------------------------------ diagrams
@@ -1628,7 +1672,7 @@ def source_text(i):
 
 @st.cache_data(show_spinner="Preparing the reports", max_entries=20)
 def build_files(kind, _blocks_fn, token):
-    b = _blocks_fn()
+    b = [("p", "Picture not included because the vl-convert-python package is not installed. " + x[2]) if x[0] == "img" and x[1] is None else x for x in _blocks_fn()]
     return {"pdf": to_pdf(b), "docx": to_docx(b), "txt": to_text(b)}
 
 
