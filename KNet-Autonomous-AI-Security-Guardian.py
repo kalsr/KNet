@@ -1,5 +1,3 @@
-
-
 # KNet Autonomous AI Security Guardian
 # Evaluate Autonomous AI Agents and Confirm They Operate Within Approved Security Boundaries
 # Developed by Randy Singh from Kalsnet (KNet) Consulting
